@@ -44,7 +44,7 @@ eq('salidas: excedido', fila('salidas').excedido, true);
 eq('salidas: queda en negativo', fila('salidas').queda, -5000);
 eq('salidas: excedido no avisa el día (ya se pasó)', fila('salidas').diaExceso, null);
 eq('transporte: sin tope', fila('transporte').tope, null);
-eq('una fila por categoría de gasto', p.filas.length, 11);
+eq('una fila por categoría de gasto', p.filas.length, 12);
 eq('presupuestado', p.presupuestado, 310000);
 eq('gastado en lo que tiene tope', p.gastado, 285000);
 eq('queda en total', p.queda, 25000);

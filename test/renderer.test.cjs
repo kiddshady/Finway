@@ -328,7 +328,7 @@ app.whenReady().then(async () => {
   console.log('\n8. F3 Presupuestos');
   await tecla('F3');
   await sleep(900);
-  ok('una fila por categoría de gasto', (await js(`document.querySelectorAll('.fw-topes__r').length`)) === 11);
+  ok('una fila por categoría de gasto', (await js(`document.querySelectorAll('.fw-topes__r').length`)) === 12);
   await escribir('[data-tope="comida"]', '10000');
   await sleep(800);
   ok('un tope que se pasa: PASADO', /PASADO/.test(await js(`document.querySelector('[data-cat="comida"] [data-c="est"]').textContent`)));

@@ -42,6 +42,10 @@
 
 const ABANICO = [
   ['comida', 'Comida', 'oklch(77% .14 6)'],
+  // Cobre, por el naranja del bitcoin (2 dic 2026). Es el hueco que más lejos
+  // queda de todo: 0.157 de la categoría más cercana y 0.163 del par verde/rojo.
+  // Más claro chocaba con Transporte; más rojo, con el rojo del gasto.
+  ['criptos', 'Criptos', 'oklch(55% .14 50)'],
   // Naranja, no mostaza (24 sep 2026): el oliva de antes (62% .12 102) no le gustaba a Fran.
   ['transporte', 'Transporte', 'oklch(75% .14 58)'],
   // Devoluciones es la otra punta de Préstamos (ingresos): la plata que entró
