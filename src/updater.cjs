@@ -23,6 +23,8 @@ const { autoUpdater } = require('electron-updater');
 
 /** Cuánto esperar después del arranque antes de mirar: la ventana primero. */
 const DEMORA_INICIAL_MS = 8_000;
+/** Y cada cuánto volver a mirar: vive en el tray, puede pasar semanas abierta. */
+const CADA_MS = 4 * 60 * 60 * 1000;
 
 /** @type {{ state: string, version?: string, percent?: number, error?: string }} */
 let estado = { state: app.isPackaged ? 'idle' : 'dev' };
@@ -71,12 +73,14 @@ function init({ onStatus }) {
   ipcMain.on('update:install', () => instalar());
 
   setTimeout(buscar, DEMORA_INICIAL_MS);
+  setInterval(buscar, CADA_MS);
 }
 
 /** Dispara una búsqueda y devuelve el estado actual (el resultado llega por eventos). */
 async function buscar() {
   if (!app.isPackaged) return estado;
-  if (estado.state === 'checking' || estado.state === 'downloading') return estado;
+  // Con una ya bajada no se busca: volvía a «buscando» y el botón de instalar se iba.
+  if (['checking', 'available', 'downloading', 'ready'].includes(estado.state)) return estado;
   try {
     await autoUpdater.checkForUpdates();
   } catch (err) {

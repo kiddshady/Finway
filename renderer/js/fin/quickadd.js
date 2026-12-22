@@ -182,14 +182,25 @@ export function wireQuickAdd(root, { onSubmit, onCancelEdit, onTypeChange }) {
       b.classList.toggle('is-on', b.dataset.cat === S.category));
   });
 
-  qa.querySelector('#qa-submit').addEventListener('click', () => submit(field, amount, onSubmit));
+  /* Uno por vez. Mientras se guarda, y también después si salió bien (el modal
+     se está yendo pero todavía escucha), otro Enter no carga lo mismo dos
+     veces. Si no se pudo guardar, se puede volver a intentar. */
+  let enviado = false;
+  const enviar = async () => {
+    if (enviado) return;
+    enviado = true;
+    let ok = false;
+    try { ok = await submit(field, amount, onSubmit); } finally { enviado = ok === true; }
+  };
+  qa.querySelector('#qa-submit').addEventListener('click', enviar);
   qa.querySelector('#qa-cancel')?.addEventListener('click', onCancelEdit);
 
-  /* Enter manda desde cualquier campo; Escape sale de la edición. Los dos van
+  /* Enter manda desde cualquier CAMPO; con el foco en un botón, Enter es ese
+     botón (elegir una categoría no puede registrar el movimiento). Escape sale de la edición. Los dos van
      en el contenedor y no en cada input: un handler, y los campos que se
      agreguen mañana lo heredan. */
   qa.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.target.closest('.fw-dp')) submit(field, amount, onSubmit);
+    if (e.key === 'Enter' && !e.target.closest('.fw-dp, button')) { e.preventDefault(); enviar(); }
     if (e.key === 'Escape' && S.editing && !qa.querySelector('#qa-dp-pop')) onCancelEdit();
   });
 
@@ -206,9 +217,9 @@ function submit(field, input, onSubmit) {
     field.classList.add('is-shaking');
     setTimeout(() => field.classList.remove('is-shaking'), 460);
     input.focus();
-    return;
+    return false;
   }
-  onSubmit({
+  return onSubmit({
     ...(S.editing ? { id: S.editing.id } : {}),
     type: S.type,
     amount: n,

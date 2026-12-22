@@ -6,7 +6,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import { Icons } from './icons.js';
-import { Menu, Modal, Tooltip } from './overlays.js';
+import { Menu, Modal, Toast, Tooltip } from './overlays.js';
 import Router from './router.js';
 import { frase, initClickFlash, initScrollFades, numero, raf2 } from './motion.js';
 import { colorToken, paint } from './ui.js';
@@ -21,9 +21,9 @@ import { cifra, variacion } from './fin/term.js';
 import { viewResumen } from './fin/resumen.js';
 import { viewMovimientos } from './fin/movimientos.js';
 import { viewAjustes } from './fin/ajustes.js';
-import { cargarCalculadora, viewCalculadora } from './fin/calculadora.js';
-import { cargarPresupuestos, viewPresupuestos } from './fin/presupuestos.js';
-import { cargarMetas, viewMetas } from './fin/metas.js';
+import { cargarCalculadora, calculadoraLeido, viewCalculadora } from './fin/calculadora.js';
+import { cargarPresupuestos, presupuestosLeido, viewPresupuestos } from './fin/presupuestos.js';
+import { cargarMetas, metasLeido, viewMetas } from './fin/metas.js';
 import { abrirFormulario } from './fin/formulario.js';
 import { cablearLinea } from './fin/carga.js';
 import { cargarPantalla } from './fin/pantalla.js';
@@ -207,7 +207,8 @@ function wireShell() {
   window.addEventListener('focus', async () => {
     // Primero el día: con la ventana en el tray el reloj anda frenado.
     Dia.revisar();
-    if (!await refresh()) return;
+    const planes = await cargarPlanes();
+    if (!await refresh() && !planes) return;
     Router.refresh();
     updateChrome();
   });
@@ -228,7 +229,56 @@ function syncWindowColor() {
   if (hex) shell.win.setBackground(hex);
 }
 
+/* Un archivo de datos ilegible se aparta (store.cjs) y la app arranca sin él.
+   Sin este aviso, para la persona sus datos simplemente desaparecieron. */
+async function tellAsides() {
+  const list = await shell.asides().catch(() => []);
+  if (!list.length) return;
+  const files = [...new Set(list.map((a) => a.file))];
+  Toast.show({
+    tone: 'error',
+    duration: 0,
+    title: files.length === 1 ? `${files[0]} estaba dañado` : `${files.join(', ')} estaban dañados`,
+    text: `${files.length === 1 ? 'Quedó' : 'Quedaron'} aparte en la carpeta de datos, con «.corrupto-» en el nombre, y la app arrancó sin ${files.length === 1 ? 'él' : 'ellos'}.`,
+  });
+}
+
+/* Los tres documentos que viven en memoria. El que no se pudo leer no se
+   guarda encima (documento.js), se avisa, y se vuelve a intentar al recuperar
+   el foco: lo que tiene tomado un archivo lo suele soltar enseguida. */
+const PLANES = [
+  ['la calculadora', cargarCalculadora, calculadoraLeido],
+  ['los presupuestos', cargarPresupuestos, presupuestosLeido],
+  ['las metas', cargarMetas, metasLeido],
+];
+
+/** Lee los que falten. Devuelve si alguno que faltaba ahora está. */
+async function cargarPlanes() {
+  const faltan = PLANES.filter(([, , leido]) => !leido());
+  if (!faltan.length) return false;
+  await Promise.all(faltan.map(([, cargar]) => cargar()));
+  const siguen = faltan.filter(([, , leido]) => !leido()).map(([n]) => n);
+  if (siguen.length) {
+    Toast.error(`No se pudo leer ${siguen.join(', ')}`, 'Tus datos siguen en el disco y no se escribe encima. Se intenta de nuevo cuando vuelvas a esta ventana.');
+  }
+  return siguen.length < faltan.length;
+}
+
 /* ══ Arranque ════════════════════════════════════════════════════════════════ */
+
+/* El splash se va recién cuando ya hay algo pintado debajo: el doble rAF
+   garantiza que el navegador aplicó los estilos de la vista antes del fade.
+   También cuando el arranque FALLA: es opaco y tapaba el error, así que la app
+   parecía colgada en su marca. */
+function retirarSplash() {
+  raf2(() => {
+    const splash = document.getElementById('boot-splash');
+    if (!splash) return;
+    splash.style.opacity = '0';
+    splash.addEventListener('transitionend', () => splash.remove(), { once: true });
+    setTimeout(() => splash.remove(), 600);
+  });
+}
 
 async function boot() {
   document.getElementById('brand-mark').innerHTML = markSVG({ size: 16 });
@@ -246,11 +296,12 @@ async function boot() {
   wireTeclado(linea);
 
   try {
-    await Promise.all([loadAll(), cargarCalculadora(), cargarPresupuestos(), cargarMetas(), cargarPantalla()]);
+    await Promise.all([loadAll(), cargarPlanes(), cargarPantalla()]);
   } catch (err) {
     // Si los datos no cargan, la app tiene que DECIRLO.
     paint(`<div class="fw-screen"><div class="fw-empty" style="grid-column:1/-1"><div><b>NO SE PUDO INICIAR</b><p>${err.message}</p></div></div></div>`);
     console.error(err);
+    retirarSplash();
     return;
   }
 
@@ -260,14 +311,8 @@ async function boot() {
   updateChrome();
   Dia.alCambiar(alCambiarDia);
 
-  // El splash se va recién cuando ya hay algo pintado debajo.
-  raf2(() => {
-    const splash = document.getElementById('boot-splash');
-    if (!splash) return;
-    splash.style.opacity = '0';
-    splash.addEventListener('transitionend', () => splash.remove(), { once: true });
-    setTimeout(() => splash.remove(), 600);
-  });
+  tellAsides();
+  retirarSplash();
 }
 
 boot();

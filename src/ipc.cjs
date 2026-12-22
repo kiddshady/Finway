@@ -15,6 +15,7 @@
 const { ipcMain, app, clipboard, dialog, BrowserWindow } = require('electron');
 const store = require('./store.cjs');
 const movimientos = require('./movimientos.cjs');
+const respaldo = require('./respaldo.cjs');
 const fsp = require('fs').promises;
 const path = require('path');
 
@@ -22,6 +23,15 @@ const path = require('path');
    propósito: sin ella, cualquier bug en el renderer puede crear carpetas
    sueltas en tu directorio de datos. Agregá las tuyas acá. */
 const COLLECTIONS = ['items'];
+
+/* Lo mismo para los documentos sueltos: los movimientos y el estado de la
+   ventana los escribe solo el main. */
+const DOCS = ['calculadora', 'presupuestos', 'metas', 'pantalla'];
+
+function docDe(name, fallback) {
+  if (!DOCS.includes(name)) throw new Error(`documento no permitido: ${name}`);
+  return store.doc(name, fallback);
+}
 
 function coll(name) {
   if (!COLLECTIONS.includes(name)) throw new Error(`colección no permitida: ${name}`);
@@ -48,11 +58,14 @@ function register() {
     electron: process.versions.electron,
   }));
 
+  // Los archivos de datos que se apartaron por ilegibles: la app lo avisa.
+  handle('store:asides', () => store.asides().map((a) => ({ file: path.basename(a.file), dead: a.dead })));
+
   handle('settings:get', () => store.loadSettings());
   handle('settings:save', (patch) => store.saveSettings(patch));
 
-  handle('doc:read', (name, fallback = null) => store.doc(name, fallback).read());
-  handle('doc:write', (name, data) => store.doc(name).write(data).then(() => true));
+  handle('doc:read', (name, fallback = null) => docDe(name, fallback).read());
+  handle('doc:write', (name, data) => docDe(name).write(data).then(() => true));
 
   /* navigator.clipboard se niega a escribir si la ventana no tiene el foco;
      el portapapeles del sistema, desde acá, no pide nada. Desde Electron 44
@@ -80,14 +93,17 @@ function register() {
      no puede hacer. */
   handle('mov:export-all', async () => {
     const moves = await movimientos.load();
-    const hoy = new Date().toISOString().slice(0, 10);
+    const planes = await respaldo.juntar();
+    // El día de acá: en UTC, de noche el archivo salía con la fecha de mañana.
+    const d = new Date();
+    const hoy = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
     const r = await dialog.showSaveDialog(BrowserWindow.getFocusedWindow(), {
-      title: 'Exportar todos los movimientos',
+      title: 'Exportar un respaldo de todo',
       defaultPath: path.join(app.getPath('documents'), `finway-respaldo-${hoy}.json`),
       filters: [{ name: 'Respaldo de Finway', extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
-    await fsp.writeFile(r.filePath, JSON.stringify(movimientos.toBackup(moves, app.getVersion()), null, 1), 'utf8');
+    await fsp.writeFile(r.filePath, JSON.stringify(movimientos.toBackup(moves, app.getVersion(), planes), null, 1), 'utf8');
     return { path: r.filePath, count: moves.length };
   });
 
@@ -114,7 +130,8 @@ function register() {
     if (r.canceled || !r.filePaths?.[0]) return null;
     const texto = await fsp.readFile(r.filePaths[0], 'utf8');
     const resumen = await movimientos.importBackup(texto);
-    return { ...resumen, archivo: path.basename(r.filePaths[0]) };
+    const planes = await respaldo.fusionar(JSON.parse(texto).planes);
+    return { ...resumen, planes, archivo: path.basename(r.filePaths[0]) };
   });
 }
 

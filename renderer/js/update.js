@@ -1,13 +1,13 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    ONYX — actualizaciones (lado renderer)
    El main baja la versión nueva solo (src/updater.cjs); acá vive lo que el
-   usuario ve de eso: un modal cuando ya está lista, y el estado para que
+   usuario ve de eso: un aviso cuando ya está lista, y el estado para que
    Ajustes lo muestre. No decide nada: refleja y ofrece el botón.
 
    Todavía no está en la plantilla de Onyx: nació acá y es candidata a viajar.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-import { Modal, Toast } from './overlays.js';
+import { Toast } from './overlays.js';
 
 const shell = window.onyx;
 
@@ -17,8 +17,8 @@ export let estado = { state: 'idle' };
 const oyentes = new Set();
 /** true mientras la búsqueda la pidió el usuario: sus errores sí se muestran. */
 let aMano = false;
-/** La versión por la que ya se preguntó "¿reiniciar?": se pregunta una vez. */
-let preguntada = null;
+/** La versión que ya se avisó: se avisa una vez. */
+let avisada = null;
 
 function emitir() {
   for (const fn of oyentes) {
@@ -46,19 +46,19 @@ export function describir(e = estado) {
   }
 }
 
-async function preguntarReinicio(version) {
-  if (preguntada === version) return;
-  preguntada = version;
-  const ahora = await Modal.show({
+/* Un aviso y no un modal: se abre solo, y un modal con el foco en «Reiniciar»
+   se llevaba el Enter de quien estaba cargando un gasto. Se queda hasta que lo
+   cierren; después quedan Ajustes y el menú del tray. */
+function avisarLista(version) {
+  if (avisada === version) return;
+  avisada = version;
+  Toast.show({
     title: `Finway ${version} está lista`,
-    sub: 'Ya se descargó. Se instala al reiniciar la app.',
-    body: '<div class="ox-meta">Si preferís seguir, se instala sola la próxima vez que salgas desde el tray, o desde Ajustes cuando quieras.</div>',
-    actions: [
-      { label: 'Más tarde', value: false },
-      { label: 'Reiniciar ahora', value: true, variant: 'primary', autofocus: true },
-    ],
+    text: 'Si preferís seguir, se instala sola la próxima vez que salgas desde el tray.',
+    icon: 'download',
+    duration: 0,
+    action: { label: 'Reiniciar ahora', run: () => shell.update.install() },
   });
-  if (ahora) shell.update.install();
 }
 
 /** Pide una búsqueda. El resultado llega por eventos, no por el return. */
@@ -78,10 +78,10 @@ export function initUpdates() {
     estado = e;
     emitir();
 
-    if (e.state === 'ready') preguntarReinicio(e.version);
+    if (e.state === 'ready') avisarLista(e.version);
 
     /* Un error de la búsqueda automática no le importa a nadie: sin red es lo
-       normal y se vuelve a intentar en el próximo arranque. El de una búsqueda
+       normal y se vuelve a intentar en unas horas. El de una búsqueda
        pedida a mano sí, porque alguien está esperando la respuesta. */
     if (e.state === 'error' && aMano) Toast.error('No se pudo buscar actualizaciones', e.error);
     if (e.state === 'none' || e.state === 'ready' || e.state === 'error') aMano = false;

@@ -14,7 +14,7 @@
    datos reales.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -102,6 +102,8 @@ app.whenReady().then(async () => {
      mismo camino que las del usuario, foco incluido. */
   const tecla = async (keyCode, modifiers = []) => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    // Un botón con foco se activa con el carácter de Enter, no con la tecla sola.
+    if (keyCode === 'Return') win.webContents.sendInputEvent({ type: 'char', keyCode: '\r', modifiers });
     if (keyCode.length === 1) win.webContents.sendInputEvent({ type: 'char', keyCode, modifiers });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
     await sleep(60);
@@ -400,7 +402,7 @@ app.whenReady().then(async () => {
   await sleep(300);
   await tecla('i');
   await sleep(1300);
-  ok('I importa un respaldo de FinWatch y muestra el resumen', /importados/i.test(await js(`document.querySelector('.ox-modal__title')?.textContent || ''`)));
+  ok('I importa un respaldo de FinWatch y muestra el resumen', /importado/i.test(await js(`document.querySelector('.ox-modal__title')?.textContent || ''`)));
   ok('con la fila rota descartada', /DESCARTADOS/.test(await js(`document.querySelector('.ox-modal__body')?.textContent || ''`)));
   await js(`document.querySelector('.ox-modal__foot .ox-btn')?.click()`);
   await sleep(900);
@@ -515,6 +517,57 @@ app.whenReady().then(async () => {
   ok('el modal se cierra sin guardar nada', !(await js(`!!document.querySelector('.ox-modal')`)) && !movs().some((m) => m.date === elegida));
   await js(`window.Date = window.__DateReal; true`);
   await sleep(1300);
+
+  /* ── Un envío por vez, y lo que no se leyó no se pisa ── */
+  console.log('\nEnvíos y lecturas que fallan');
+  const de = (n) => movs().filter((m) => m.amount === n).length;
+  const cargar = async (n) => {
+    await tecla('n', ['control']); await sleep(600);
+    await js(`(() => { const e = document.getElementById('qa-amount'); e.focus(); e.value = '${n}'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  };
+  await cargar(70111); await Promise.all([tecla('Return'), tecla('Return')]); await sleep(900);
+  ok('dos Enter seguidos cargan un solo movimiento', de(70111) === 1, String(de(70111)));
+  await cargar(70222); await js(`document.getElementById('qa-submit').focus()`); await tecla('Return'); await sleep(900);
+  ok('Enter en Registrar carga uno', de(70222) === 1, String(de(70222)));
+  await cargar(70333); await js(`document.querySelectorAll('#qa-cats [data-cat]')[2].focus()`); await tecla('Return'); await sleep(700);
+  ok('Enter en una categoría la elige y no registra', de(70333) === 0 && await js(`document.querySelectorAll('#qa-cats [data-cat]')[2].classList.contains('is-on')`), String(de(70333)));
+  await tecla('Escape'); await sleep(500);
+  await tecla('F2'); await sleep(700);
+  await js(`document.getElementById('mov-exp').focus()`); await tecla('Return'); await sleep(500);
+  ok('Enter en Exportar abre su menú, no Editar', await js(`!!document.querySelector('.ox-menu') && !document.querySelector('.ox-modal')`));
+  await tecla('Escape'); await sleep(500);
+
+  {
+    const store = require(path.join(ROOT, 'src', 'store.cjs'));
+    const PL = { calculadora: ['calculadoras', { schema: 2, calculadoras: [{ id: 'cv', titulo: 'VIEJA', filas: [{ id: 'f1', concepto: 'alquiler', monto: '10' }] }] }],
+      presupuestos: ['topes', { schema: 1, topes: { comida: 4321 } }],
+      metas: ['metas', { schema: 1, metas: [{ id: 'mv', nombre: 'VIEJA', objetivo: 100, fecha: null, aportes: [] }] }] };
+    for (const [n, [, d]] of Object.entries(PL)) await store.doc(n).write(d);
+    const enDisco = async () => JSON.stringify(await Promise.all(Object.keys(PL).map((n) => store.doc(n, null).read())));
+    const antes = await enDisco();
+    let tomado = true;
+    ipcMain.removeHandler('doc:read');
+    ipcMain.handle('doc:read', async (_e, n, d) => (tomado && PL[n] ? { ok: false, error: 'EBUSY: tomado' } : { ok: true, data: await store.doc(n, d).read() }));
+    const previos = errores.length;
+    win.webContents.reload(); await sleep(2500);
+    ok('avisa que no pudo leer', await js(`(document.querySelector('.ox-toast__title')?.textContent || '').startsWith('No se pudo leer')`));
+    await tecla('F5'); await sleep(700);
+    await js(`(() => { const e = document.querySelector('[data-campo=concepto]'); e.focus(); e.value = 'nuevo'; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(300); await tecla('F3'); await sleep(700);
+    await js(`(() => { const e = document.querySelector('[data-tope]'); e.focus(); e.value = '99'; e.dispatchEvent(new Event('input', { bubbles: true })); e.blur(); })()`);
+    await sleep(900);
+    ok('escribir sin haber leído no pisa lo guardado', (await enDisco()) === antes);
+    tomado = false;
+    await js(`window.dispatchEvent(new Event('focus'))`); await sleep(1500);
+    ok('al volver el foco se leen, y el tope aparece', (await js(`document.querySelector('[data-tope=comida]')?.value || ''`)) === '4.321', await js(`document.querySelector('[data-tope=comida]')?.value || ''`));
+    errores.length = previos;
+
+    ipcMain.removeHandler('mov:load');
+    ipcMain.handle('mov:load', () => ({ ok: false, error: 'archivo tomado' }));
+    win.webContents.reload(); await sleep(2800);
+    ok('si los datos no cargan, el error se ve (el splash se va)', await js(`!document.getElementById('boot-splash') && document.getElementById('view').textContent.includes('NO SE PUDO INICIAR')`));
+    errores.length = previos;
+  }
 
   ok('sin errores ni warnings del renderer', errores.length === 0, errores.slice(0, 6).join(' | '));
 

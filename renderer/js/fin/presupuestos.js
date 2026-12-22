@@ -19,29 +19,33 @@ import { Toast } from '../overlays.js';
 import Router from '../router.js';
 import { frase } from '../motion.js';
 import { esc, paint, viewEl } from '../ui.js';
+import { documento } from './documento.js';
 import { catColor, catLabel } from './categories.js';
 import { currentMonth, daysInMonth, parseAmount } from './format.js';
 import { estadoPresupuesto } from './plan.js';
 import { S } from './state.js';
 import { cifra, llenarMedidores, medidor, medir, mesCorto, mesSigla, panel, pct, relevo, rodar } from './term.js';
 
-const DOC = 'presupuestos';
+const DOC = documento('presupuestos');
 let topes = {};
 let guardadoPendiente = null;
 
 /** Para Ajustes: cuántas categorías tienen tope. */
 export const resumenPresupuestos = () => ({ topes: Object.keys(topes).length });
 
-/** Se llama en el arranque: así la vista pinta de una, sin estado de carga. */
+/** Se llama en el arranque: así la vista pinta de una, sin estado de carga.
+    Devuelve si se pudo leer; si no, no se guarda encima (documento.js). */
+export const presupuestosLeido = () => DOC.leido;
 export async function cargarPresupuestos() {
   try {
-    const doc = await window.onyx.doc.read(DOC, null);
+    const doc = await DOC.leer();
     const crudos = doc?.topes && typeof doc.topes === 'object' ? doc.topes : {};
     topes = Object.fromEntries(Object.entries(crudos).filter(([, v]) => Number.isFinite(v) && v > 0));
   } catch (err) {
     console.warn('[presupuestos] no se pudieron leer, arranca sin topes:', err.message);
     topes = {};
   }
+  return DOC.leido;
 }
 
 /* Con demora: tipear un tope de seis cifras no son seis escrituras. Al salir
@@ -49,7 +53,7 @@ export async function cargarPresupuestos() {
 function guardarYa() {
   clearTimeout(guardadoPendiente);
   guardadoPendiente = null;
-  return window.onyx.doc.write(DOC, { schema: 1, topes }).catch((err) => {
+  return DOC.guardar({ schema: 1, topes }).catch((err) => {
     Toast.show({ title: 'No se pudo guardar el presupuesto', text: err.message, icon: 'alert' });
   });
 }

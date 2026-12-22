@@ -50,7 +50,7 @@ export async function abrirFormulario(move = null) {
     onCancelEdit: () => Modal.close(null),
     onSubmit: async (m) => {
       const editando = !!m.id;
-      if (!await saveMove(m)) return;
+      if (!await saveMove(m)) return false;
       Modal.close(true);
       Router.refresh();
       Toast.show({
@@ -58,6 +58,7 @@ export async function abrirFormulario(move = null) {
         text: `${m.type === 'income' ? '+' : '−'}${fmtARS(m.amount)} · ${catLabel(m.category)}`,
         icon: 'check',
       });
+      return true;
     },
   });
   setTimeout(() => QuickAdd.focusAmount(body), 80);

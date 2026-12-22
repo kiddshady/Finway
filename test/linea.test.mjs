@@ -47,7 +47,15 @@ ok('una palabra no es un monto', leerMonto('uber') === null);
 ok('cero no es un monto', leerMonto('0') === null);
 ok('el segundo número va a la nota', entender('gasto 3000 comida 2 empanadas', HOY).nota === '2 empanadas');
 
+ok('una cantidad adelante no es la plata', entender('gasto 2 empanadas 4500 comida', HOY).monto === 4500 && entender('gasto 2 empanadas 4500 comida', HOY).nota === '2 empanadas');
+ok('con el signo $ no hay duda', entender('gasto 3000 comida $80', HOY).monto === 80);
+ok('un monto chico solo sigue siendo el monto', entender('gasto 50 comida', HOY).monto === 50);
+ok('un menos adelante es un gasto', entender('-4500 comida', HOY).move?.type === 'expense');
+ok('un ingreso negativo no se adivina: falta el monto', entender('ingreso -4500 sueldo', HOY).falta.includes('monto'));
+
 console.log('\n5. Fechas');
+ok('28/12 escrito en enero es el diciembre que pasó', leerFecha('28/12', '2027-01-04') === '2026-12-28', leerFecha('28/12', '2027-01-04'));
+ok('una fecha cercana del futuro es de este año', leerFecha('20/1', '2027-01-04') === '2027-01-20');
 ok('hoy', leerFecha('hoy', HOY) === HOY);
 ok('ayer', leerFecha('ayer', HOY) === '2026-10-04');
 ok('anteayer cruza el mes si hace falta', leerFecha('anteayer', '2026-10-01') === '2026-09-29', leerFecha('anteayer', '2026-10-01'));

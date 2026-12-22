@@ -21,6 +21,8 @@ const call = async (channel, ...args) => {
 
 contextBridge.exposeInMainWorld('onyx', {
   info: () => call('app:info'),
+  /** Los archivos de datos ilegibles que se apartaron en esta corrida. */
+  asides: () => call('store:asides'),
 
   win: {
     minimize: () => ipcRenderer.send('win:minimize'),

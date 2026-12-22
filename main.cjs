@@ -36,6 +36,7 @@ const fs = require('fs');
 const path = require('path');
 const ipc = require('./src/ipc.cjs');
 const store = require('./src/store.cjs');
+const { keepAlive } = require('./src/recover.cjs');
 const updater = require('./src/updater.cjs');
 
 /* ── Una sola instancia ──────────────────────────────────────────────────────
@@ -120,20 +121,37 @@ async function loadWindowState() {
   return { maximized: !!s?.maximized, ...fitIn(w, h, hasPos ? { x: s.x, y: s.y } : null) };
 }
 
+function windowState() {
+  if (!win || win.isDestroyed()) return null;
+  // Guardar el bounds NORMAL: si guardás el maximizado, al desmaximizar la
+  // próxima vez la ventana queda del tamaño de la pantalla y sin poder volver.
+  const b = win.getNormalBounds();
+  return { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() };
+}
+
 let saveTimer = null;
 function saveWindowState() {
   if (!win || win.isDestroyed()) return;
   clearTimeout(saveTimer);
   // Debounce: arrastrar una ventana emite decenas de eventos por segundo.
   saveTimer = setTimeout(() => {
-    if (!win || win.isDestroyed()) return;
-    const maximized = win.isMaximized();
-    // Guardar el bounds NORMAL: si guardás el maximizado, al desmaximizar la
-    // próxima vez la ventana queda del tamaño de la pantalla y sin poder volver.
-    const b = win.getNormalBounds();
-    winState.write({ x: b.x, y: b.y, width: b.width, height: b.height, maximized })
-      .catch((err) => console.error('[window] no se pudo guardar el estado:', err.message));
+    saveTimer = null;
+    const s = windowState();
+    if (s) winState.write(s).catch((err) => console.error('[window] no se pudo guardar el estado:', err.message));
   }, 400);
+}
+
+/* Lo que el debounce tenía pendiente, al disco YA y sin soltar el hilo. Al
+   cerrar, la app se va antes de que llegue una escritura asíncrona; al
+   apagar Windows, el sistema puede matar el proceso en cualquier momento
+   después de avisar (store.cjs, trampa 4). Movida y cerrada enseguida, la
+   ventana volvía a abrir donde estaba antes. */
+function flushWindowState() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const s = windowState();
+  try { if (s) winState.writeSync(s); } catch (err) { console.error('[window] no se pudo guardar el estado:', err.message); }
 }
 
 function createWindow(state) {
@@ -160,6 +178,9 @@ function createWindow(state) {
       spellcheck: false,
     },
   });
+
+  // Si se cae el proceso de la interfaz, la ventana se recarga sola (recover.cjs).
+  keepAlive(win);
 
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
@@ -191,6 +212,10 @@ function createWindow(state) {
   win.on('unmaximize', () => { pushMaximized(); saveWindowState(); });
   win.on('resize', saveWindowState);
   win.on('move', saveWindowState);
+  /* Apagar, reiniciar o cerrar la sesión de Windows no pasa por la cruz ni por
+     before-quit: avisa y después puede cortar. */
+  win.on('query-session-end', flushWindowState);
+  win.on('session-end', () => { saliendo = true; flushWindowState(); });
 
   // Nada de navegación fuera de la app; los links externos van al navegador.
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -202,6 +227,7 @@ function createWindow(state) {
   /* Cerrar = esconder al tray. La app se va de verdad solo desde "Salir" del
      menú del tray, que prende `saliendo` antes de pedir el quit. */
   win.on('close', (e) => {
+    flushWindowState();
     if (saliendo) return;
     e.preventDefault();
     win.hide();
@@ -284,6 +310,9 @@ ipcMain.on('win:set-bg', (_e, hex) => {
 });
 
 app.whenReady().then(async () => {
+  // Sin el menú de fábrica: aunque no se ve, su Ctrl+R recargaba la ventana con
+  // lo que hubiera a medio escribir. En dev queda, con las devtools.
+  if (app.isPackaged) Menu.setApplicationMenu(null);
   ipc.register();
   createWindow(await loadWindowState());
   crearTray();

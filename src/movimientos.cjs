@@ -29,7 +29,9 @@ function sanitize(move) {
   const amount = Math.round(Number(move.amount) * 100) / 100;
   if (!Number.isFinite(amount) || amount <= 0) throw new Error('Monto inválido');
   const date = String(move.date || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Fecha inválida');
+  // Que exista, no solo que tenga la forma: un 31/2 no cae en ningún mes.
+  const dia = new Date(`${date}T12:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(dia.getTime()) || dia.toISOString().slice(0, 10) !== date) throw new Error('Fecha inválida');
   return {
     type,
     amount,
@@ -42,6 +44,17 @@ function sanitize(move) {
 /** Más nuevos arriba; a igual fecha, el último cargado primero. */
 const sortMoves = (moves) =>
   moves.sort((a, b) => (b.date < a.date ? -1 : b.date > a.date ? 1 : b.ts - a.ts));
+
+/* EN FILA: cada cambio lee, modifica y escribe el archivo entero. Dos a la vez
+   leían lo mismo y el segundo escribía encima del primero: de cinco altas
+   juntas quedaba una, sin ningún error. La cola del store ordena escrituras,
+   no este ciclo completo. Una que falla no traba a las que vienen. */
+let fila = Promise.resolve();
+function enFila(fn) {
+  const r = fila.then(fn);
+  fila = r.catch(() => {});
+  return r;
+}
 
 async function leer() {
   const data = await doc().read();
@@ -58,24 +71,24 @@ async function load() {
   return leer();
 }
 
-async function add(move) {
+const add = (move) => enFila(async () => {
   const moves = await leer();
   moves.push({ id: crypto.randomUUID(), ts: Date.now(), ...sanitize(move) });
   return guardar(moves);
-}
+});
 
-async function update(move) {
+const update = (move) => enFila(async () => {
   const moves = await leer();
   const idx = moves.findIndex((m) => m.id === move.id);
   if (idx === -1) throw new Error('Movimiento no encontrado');
   moves[idx] = { ...moves[idx], ...sanitize(move) };
   return guardar(moves);
-}
+});
 
-async function remove(id) {
+const remove = (id) => enFila(async () => {
   const moves = await leer();
   return guardar(moves.filter((m) => m.id !== id));
-}
+});
 
 /* ── Respaldo ────────────────────────────────────────────────────────────────
    El CSV es para mirar un mes en Excel: pierde los ids y redondea a texto.
@@ -87,7 +100,10 @@ async function remove(id) {
    `schema` es lo que va a permitir migrar el día que un movimiento cambie de
    forma. Sin esos dos campos, importar es adivinar. */
 
-function toBackup(moves, appVersion = '') {
+/** `planes` es lo que no son movimientos: topes, metas y calculadora
+    (respaldo.cjs). Va aparte y el `schema` no cambia: una Finway anterior lee
+    el mismo archivo y lo ignora. */
+function toBackup(moves, appVersion = '', planes = null) {
   return {
     format: BACKUP_FORMAT,
     schema: SCHEMA,
@@ -95,6 +111,7 @@ function toBackup(moves, appVersion = '') {
     app: `Finway ${appVersion}`.trim(),
     count: moves.length,
     moves,
+    ...(planes && { planes }),
   };
 }
 
@@ -149,11 +166,14 @@ function fromBackup(texto) {
  */
 async function importBackup(texto) {
   const { moves: entrantes, rechazados, origen } = fromBackup(texto);
-  const actuales = await leer();
-  const conocidos = new Set(actuales.map((m) => m.id));
-
-  const nuevos = entrantes.filter((m) => !conocidos.has(m.id));
-  await guardar([...actuales, ...nuevos]);
+  const { actuales, nuevos } = await enFila(async () => {
+    const actuales = await leer();
+    const conocidos = new Set(actuales.map((m) => m.id));
+    // Se anota al pasar: un id repetido DENTRO del archivo también entra una vez.
+    const nuevos = entrantes.filter((m) => !conocidos.has(m.id) && conocidos.add(m.id));
+    if (nuevos.length) await guardar([...actuales, ...nuevos]);
+    return { actuales, nuevos };
+  });
 
   return {
     leidos: entrantes.length + rechazados.length,

@@ -19,10 +19,11 @@ import { Modal, Toast } from '../overlays.js';
 import Router from '../router.js';
 import { exit, frase } from '../motion.js';
 import { esc, paint, viewEl } from '../ui.js';
+import { documento } from './documento.js';
 import { fmtARS, parseAmount } from './format.js';
 import { cifra, rodar } from './term.js';
 
-const DOC = 'calculadora';
+const DOC = documento('calculadora');
 const FILAS_INICIALES = 3;
 export const MAX_CALCS = 6;
 
@@ -46,10 +47,12 @@ function leerFilas(lista) {
 /** Para Ajustes: cuántas hojas y filas cargadas hay guardadas. */
 export const resumenCalculadora = () => ({ hojas: calcs.length, filas: calcs.reduce((a, c) => a + c.filas.filter(filaCargada).length, 0) });
 
-/** Se llama en el arranque: así la vista pinta de una, sin estado de carga. */
+/** Se llama en el arranque: así la vista pinta de una, sin estado de carga.
+    Devuelve si se pudo leer; si no, no se guarda encima (documento.js). */
+export const calculadoraLeido = () => DOC.leido;
 export async function cargarCalculadora() {
   try {
-    const doc = await window.onyx.doc.read(DOC, null);
+    const doc = await DOC.leer();
     const crudas = Array.isArray(doc?.calculadoras) ? doc.calculadoras
       : Array.isArray(doc?.filas) ? [{ id: 'c1', filas: doc.filas }] : [];
     calcs = crudas
@@ -62,6 +65,7 @@ export async function cargarCalculadora() {
   }
   if (!calcs.length) calcs = [nuevaCalc()];
   for (const c of calcs) if (!c.filas.length) c.filas = vacias(FILAS_INICIALES);
+  return DOC.leido;
 }
 
 /* ── Guardado ────────────────────────────────────────────────────────────────
@@ -70,7 +74,7 @@ export async function cargarCalculadora() {
 function guardarYa() {
   clearTimeout(guardadoPendiente);
   guardadoPendiente = null;
-  return window.onyx.doc.write(DOC, { schema: 2, calculadoras: calcs }).catch((err) => {
+  return DOC.guardar({ schema: 2, calculadoras: calcs }).catch((err) => {
     Toast.show({ title: 'No se pudo guardar la calculadora', text: err.message, icon: 'alert' });
   });
 }

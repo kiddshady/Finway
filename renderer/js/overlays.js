@@ -155,6 +155,16 @@ const Tooltip = (() => {
 const Toast = (() => {
   let host = null;
 
+  /* UNO A LA VEZ: los avisos no se apilan. Uno que llega con otro a la vista:
+     · si dice lo MISMO (título, texto y tono), no se dispara: el que está
+       vuelve a empezar su cuenta y su barra. Pasaba en Nexus al tocar dos
+       veces «Buscar ahora»: dos «Estás al día» encimados;
+     · si dice otra cosa, lo RELEVA: el viejo se apaga y el nuevo se prende en
+       el MISMO lugar (los dos en la celda de .ox-toasts) cuando el viejo ya va
+       por la mitad (no se descarta: podría ser un error que hay que ver). La
+       espera la pone el CSS (.is-after): el nuevo entra al DOM en el acto. */
+  let actual = null;   // { el, clave, close, renovar }
+
   function ensure() {
     if (host && host.isConnected) return host;
     host = document.createElement('div');
@@ -166,10 +176,26 @@ const Toast = (() => {
   /**
    * Toast.show({ title, text, tone: 'default'|'error', duration, icon, action })
    * duration:0 → se queda hasta que lo cierren.
+   * action: { label, run } → un botón debajo del texto (Deshacer, Reiniciar).
+   * Al tocarlo se apaga (no hay doble clic que dispare dos veces), corre `run`
+   * y el aviso se cierra. También acepta `onSelect`, como los ítems de Menu.
+   * Devuelve { close }. Con uno igual a la vista, devuelve el de ese.
    */
-  function show({ title, text = '', tone = 'default', duration = 4200, icon, action } = {}) {
+  function show({ title, text = '', tone = 'default', duration = 4200, icon, action = null } = {}) {
+    const clave = `${tone}
+${title}
+${text}
+${action?.label || ''}`;
+    let relevo = false;
+    if (actual && actual.el.dataset.state !== 'closing') {
+      if (actual.clave === clave) { actual.renovar(); return { close: actual.close }; }
+      actual.el.classList.add('is-relayed');
+      actual.close();
+      relevo = true;
+    }
+
     const el = document.createElement('div');
-    el.className = `ox-toast${tone === 'error' ? ' ox-toast--error' : ''}`;
+    el.className = `ox-toast${tone === 'error' ? ' ox-toast--error' : ''}${relevo ? ' is-after' : ''}`;
     el.style.setProperty('--life', `${duration}ms`);
 
     const glyph = icon || (tone === 'error' ? 'alert' : 'info');
@@ -178,43 +204,86 @@ const Toast = (() => {
       <div class="ox-toast__main">
         <div class="ox-toast__title"></div>
         ${text ? '<div class="ox-toast__text"></div>' : ''}
-        ${action ? '<button class="ox-btn ox-btn--secondary ox-btn--sm ox-toast__action"></button>' : ''}
+        ${action ? '<div class="ox-toast__acciones"><button type="button" class="ox-btn ox-btn--secondary ox-btn--sm" data-toast-accion></button></div>' : ''}
       </div>
-      <button class="ox-iconbtn ox-iconbtn--sm" data-close>${Icons.svg('close')}</button>
+      <button class="ox-iconbtn ox-iconbtn--sm" data-close aria-label="Cerrar">${Icons.svg('close')}</button>
       ${duration ? '<span class="ox-toast__life"></span>' : ''}`;
 
     // textContent, no innerHTML: el contenido puede venir de un error real.
     el.querySelector('.ox-toast__title').textContent = title;
     if (text) el.querySelector('.ox-toast__text').textContent = text;
 
-    ensure().appendChild(el);
-
-    const close = () => exit(el, { fallback: 260 });
+    let timer = 0;
+    /* Se apaga en su lugar y recién ahí sale del DOM. No hay nada que plegar:
+       en la celda, irse no le mueve el lugar a nadie (hasta oct 2026 salía
+       deslizándose y después se plegaba). */
+    const close = () => {
+      if (el.dataset.state === 'closing') return;
+      el.dataset.state = 'closing';
+      clearTimeout(timer);
+      if (actual?.el === el) actual = null;
+      if (!el.isConnected) return;
+      let ido = false;
+      const fuera = () => { if (!ido) { ido = true; el.remove(); } };
+      el.addEventListener('animationend', (e) => { if (e.target === el) fuera(); });
+      setTimeout(fuera, 320);
+    };
     el.querySelector('[data-close]').addEventListener('click', close);
-    // action: { label, run } → un botón adentro del toast (Deshacer, Ver…). Al
-    // apretarlo el toast se cierra y corre `run`. Es lo que permite que una
-    // acción no pida permiso antes y aun así tenga vuelta atrás.
     if (action) {
-      const btn = el.querySelector('.ox-toast__action');
-      btn.textContent = action.label;
-      btn.addEventListener('click', () => { close(); action.run?.(); });
+      const b = el.querySelector('[data-toast-accion]');
+      b.textContent = action.label;
+      b.addEventListener('click', async () => {
+        if (b.disabled) return;
+        b.disabled = true;
+        try { await (action.run || action.onSelect)?.(); } finally { close(); }
+      });
     }
 
+    /* Hover pausa la cuenta: si te acercás a leerlo, no se te escapa. Lo que
+       queda se lleva a mano, descontando lo que corrió. Antes se leía de la
+       escala de la barra y la cuenta estaba al revés: tocado apenas aparecía,
+       se cerraba enseguida con la barra casi llena; tocado al final, se
+       quedaba casi toda la duración con la barra ya vacía. */
+    let left = duration;
+    let since = 0;
+    let encima = false;
+    const life = el.querySelector('.ox-toast__life');
+    const correr = (ms) => { since = performance.now(); timer = setTimeout(close, ms); };
     if (duration) {
-      let timer = setTimeout(close, duration);
-      const life = el.querySelector('.ox-toast__life');
-      // Hover pausa la cuenta: si te acercás a leerlo, no se te escapa.
       el.addEventListener('pointerenter', () => {
+        encima = true;
         clearTimeout(timer);
+        left -= performance.now() - since;
         if (life) life.style.animationPlayState = 'paused';
       });
       el.addEventListener('pointerleave', () => {
+        encima = false;
         if (life) life.style.animationPlayState = 'running';
-        const left = life ? duration * (1 - (parseFloat(getComputedStyle(life).transform.split(',')[0].replace('matrix(', '')) || 0)) : 1200;
-        timer = setTimeout(close, Math.max(900, left));
+        // Un respiro mínimo para soltarlo, aunque ya casi no le quedara.
+        correr(Math.max(900, left));
       });
     }
-    return { close, el };
+
+    /* El mismo aviso otra vez: la cuenta vuelve a empezar y la barra se
+       rellena (eso es lo que se ve: el pedido llegó). */
+    const renovar = () => {
+      if (!duration) return;
+      clearTimeout(timer);
+      left = duration;
+      if (life) {
+        life.style.animation = 'none';
+        void life.offsetWidth;
+        life.style.animation = '';
+        if (encima) life.style.animationPlayState = 'paused';
+      }
+      if (!encima) correr(left);
+    };
+
+    actual = { el, clave, close, renovar };
+    ensure().appendChild(el);
+    if (duration) correr(left);
+
+    return { close };
   }
 
   return { show, error: (title, text) => show({ title, text, tone: 'error', duration: 7000 }) };

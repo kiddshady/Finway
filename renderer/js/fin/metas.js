@@ -19,12 +19,13 @@ import Router from '../router.js';
 import { exit, frase, raf2 } from '../motion.js';
 import { esc, paint, viewEl } from '../ui.js';
 import { currentMonth, dayLabel, fmtARS, monthTitle, parseAmount, shiftMonth, todayStr } from './format.js';
+import { documento } from './documento.js';
 import { ahorradoDe, estadoMeta } from './plan.js';
 import { monthTotals } from './stats.js';
 import { S } from './state.js';
 import { cifra, entero, llenarMedidores, medidor, medir, mesCorto, panel, pct, relevo, rodar } from './term.js';
 
-const DOC = 'metas';
+const DOC = documento('metas');
 const APORTES_VISIBLES = 3;
 
 let metas = [];
@@ -57,21 +58,24 @@ function leerMeta(m) {
 /** Para Ajustes: cuántas metas y aportes hay guardados. */
 export const resumenMetas = () => ({ metas: metas.length, aportes: metas.reduce((a, m) => a + m.aportes.length, 0) });
 
-/** Se llama en el arranque: así la vista pinta de una, sin estado de carga. */
+/** Se llama en el arranque: así la vista pinta de una, sin estado de carga.
+    Devuelve si se pudo leer; si no, no se guarda encima (documento.js). */
+export const metasLeido = () => DOC.leido;
 export async function cargarMetas() {
   try {
-    const doc = await window.onyx.doc.read(DOC, null);
+    const doc = await DOC.leer();
     metas = (Array.isArray(doc?.metas) ? doc.metas : []).map(leerMeta).filter(Boolean);
   } catch (err) {
     console.warn('[metas] no se pudieron leer, arranca vacía:', err.message);
     metas = [];
   }
+  return DOC.leido;
 }
 
 /** Sin demora: cada guardado es una acción confirmada, no una tecla. */
 async function guardar() {
   try {
-    await window.onyx.doc.write(DOC, { schema: 1, metas });
+    await DOC.guardar({ schema: 1, metas });
     return true;
   } catch (err) {
     Toast.error('No se pudo guardar la meta', err.message);
@@ -310,7 +314,11 @@ function validarForm(card, meta) {
   return bien && !pasado ? centavos(n) : null;
 }
 
+/** Mientras un aporte se guarda, otro Enter no carga el mismo de nuevo. */
+let confirmando = false;
+
 async function confirmarForm(card, meta) {
+  if (confirmando) return;
   const n = validarForm(card, meta);
   if (n == null) return;
   const f = card.querySelector('.fw-meta__form');
@@ -318,7 +326,10 @@ async function confirmarForm(card, meta) {
   const aporte = { id: nuevoId('a'), fecha: todayStr(), monto: signo * n, nota: f.querySelector('[data-f="nota"]').value.trim() };
   const estabaCumplida = estadoMeta(meta).cumplida;
   meta.aportes.push(aporte);
-  if (!await guardar()) { meta.aportes.pop(); return; }
+  confirmando = true;
+  let guardado = false;
+  try { guardado = await guardar(); } finally { confirmando = false; }
+  if (!guardado) { meta.aportes = meta.aportes.filter((a) => a !== aporte); return; }
   repintarMeta(meta, { nuevos: [aporte.id] });
   const ahora = estadoMeta(meta);
   Toast.show(ahora.cumplida && !estabaCumplida
@@ -409,14 +420,16 @@ async function editarMeta(meta) {
   if (!datos.objetivo || !datos.nombre) return;
 
   if (meta) {
+    const antes = { nombre: meta.nombre, objetivo: meta.objetivo, fecha: meta.fecha };
     Object.assign(meta, datos);
-    if (!await guardar()) return;
+    // Lo que no llegó al disco tampoco queda en pantalla.
+    if (!await guardar()) { Object.assign(meta, antes); return; }
     repintarMeta(meta);
     Toast.show({ title: 'Meta editada', text: meta.nombre, icon: 'check' });
   } else {
     const nueva = { id: nuevoId('m'), ...datos, aportes: [] };
     metas.push(nueva);
-    if (!await guardar()) { metas.pop(); return; }
+    if (!await guardar()) { metas = metas.filter((m) => m !== nueva); return; }
     Router.refresh();
     Toast.show({ title: 'Meta creada', text: nueva.nombre, icon: 'target' });
   }

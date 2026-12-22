@@ -7,7 +7,7 @@
      tipo       gasto · g · ingreso · i · ing (sin tipo: gasto; un «+» delante
                 del monto, o una categoría que solo existe en ingresos, lo
                 vuelven ingreso)
-     monto      4500 · 4.500 · 4500,50 · $4500 · 4,5k · 12k
+     monto      -4500 (gasto) · 4500 · 4.500 · 4500,50 · $4500 · 4,5k · 12k
      categoría  su nombre o el principio del nombre, desde 3 letras, sin
                 importar acentos ni mayúsculas (transp, educ, subs)
      fecha      hoy · ayer · anteayer · 12/9 · 12/9/26 · 12/09/2026
@@ -41,6 +41,8 @@ export function leerFecha(tok, hoy = todayStr()) {
   if (!m) return null;
   const dia = Number(m[1]); const mes = Number(m[2]);
   let anio = m[3] ? Number(m[3]) : base.getFullYear();
+  // Sin año, «28/12» escrito en enero es el diciembre que pasó, no el que viene.
+  if (!m[3] && new Date(anio, mes - 1, dia, 12) - base > 183 * 864e5) anio--;
   if (anio < 100) anio += 2000;
   const d = new Date(anio, mes - 1, dia, 12);
   if (d.getMonth() !== mes - 1 || d.getDate() !== dia) return null;   // 31/2 no existe
@@ -57,6 +59,15 @@ export function leerMonto(tok) {
   const n = parseAmount(t);
   if (!Number.isFinite(n) || n <= 0) return null;
   return Math.round((mil ? n * 1000 : n) * 100) / 100;
+}
+
+/* Cuál de los números es la plata. El primero, salvo que otro lo diga («$», «k»
+   o un signo) o que el primero sea una cantidad: en «2 empanadas 4500» son dos
+   empanadas, no dos pesos. */
+function cualEsElMonto(toks) {
+  const c = toks.map((tok, i) => ({ i, tok, n: leerMonto(tok) })).filter((x) => x.n != null);
+  const cantidad = (x) => /^\d{1,2}$/.test(x.tok);
+  return c.find((x) => /^[+-]|\$|k$/i.test(x.tok)) || (c[0] && cantidad(c[0]) && c.find((x) => x.n >= 100)) || c[0] || null;
 }
 
 /** La categoría por su nombre o por el principio, primero entre las del tipo. */
@@ -80,25 +91,25 @@ function leerCategoria(tok, tipo) {
  */
 export function entender(texto, hoy = todayStr()) {
   const toks = String(texto ?? '').trim().split(/\s+/).filter(Boolean);
-  let tipo = null; let monto = null; let categoria = null; let fecha = null; let signoMas = false;
+  let tipo = null; let monto = null; let categoria = null; let fecha = null; let signo = '';
   const nota = [];
   const sueltas = [];
 
   // Primero lo que no depende del tipo: el tipo mismo, el monto y la fecha.
-  for (const tok of toks) {
+  const plata = cualEsElMonto(toks);
+  for (const [i, tok] of toks.entries()) {
     const t = normal(tok);
     if (!tipo && TIPOS.has(t)) { tipo = TIPOS.get(t); continue; }
-    if (monto == null) {
-      const m = leerMonto(tok);
-      if (m != null) { monto = m; signoMas = tok.trim().startsWith('+'); continue; }
-    }
+    if (i === plata?.i) { monto = plata.n; signo = /^[+-]/.exec(tok)?.[0] || ''; continue; }
     if (!fecha) {
       const f = leerFecha(tok, hoy);
       if (f) { fecha = f; continue; }
     }
     sueltas.push(tok);
   }
-  if (!tipo && signoMas) tipo = 'income';
+  if (!tipo && signo) tipo = signo === '+' ? 'income' : 'expense';
+  // «ingreso -4500» se contradice: que se vea que falta, en vez de adivinar.
+  if (tipo === 'income' && signo === '-') monto = null;
 
   // Después la categoría, ya sabiendo el tipo (si se dijo).
   for (const tok of sueltas) {

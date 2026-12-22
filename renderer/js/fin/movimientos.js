@@ -372,7 +372,8 @@ function cablear(root) {
     else if (e.key === 'ArrowUp') { e.preventDefault(); elegir(root, M.lista[Math.max(0, i - 1)]?.id); }
     else if (e.key === 'PageDown') { e.preventDefault(); elegir(root, M.lista[Math.min(M.lista.length - 1, i + 10)]?.id); }
     else if (e.key === 'PageUp') { e.preventDefault(); elegir(root, M.lista[Math.max(0, i - 10)]?.id); }
-    else if (k === 'e' || e.key === 'Enter') { e.preventDefault(); editar(elegido()); }
+    // Con el foco en un botón (Exportar, el tipo), Enter es ese botón.
+    else if (k === 'e' || (e.key === 'Enter' && !a?.closest('button, a'))) { e.preventDefault(); editar(elegido()); }
     else if (e.key === 'Delete') { e.preventDefault(); borrar(root, elegido()); }
     else if (k === 't') setTipo(root, 'all');
     else if (k === 'g') setTipo(root, 'expense');

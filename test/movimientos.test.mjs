@@ -14,6 +14,7 @@
    Corre contra un directorio temporal: nunca toca los datos reales.
    ═══════════════════════════════════════════════════════════════════════════ */
 
+import { createRequire } from 'module';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -146,6 +147,52 @@ const mixto = await mov.importBackup(JSON.stringify({
 ok('entran las filas buenas', mixto.importados === 1, JSON.stringify(mixto));
 ok('y las rotas se cuentan', mixto.rechazados === 2, JSON.stringify(mixto));
 ok('el archivo de datos crudo también entra (sin envoltorio)', mixto.leidos === 3);
+
+console.log('\n9-bis. Varios cambios a la vez');
+{
+  const antes = (await mov.load()).length;
+  await Promise.all([1, 2, 3, 4, 5].map((n) => mov.add(nuevo({ note: `junto ${n}` }))));
+  const ya = await mov.load();
+  ok('cinco altas juntas quedan las cinco', ya.length === antes + 5, `${ya.length} vs ${antes + 5}`);
+  const [a, b] = ya.filter((m) => m.note.startsWith('junto'));
+  await Promise.all([mov.remove(a.id), mov.update({ ...b, note: 'editado a la vez' }), mov.add(nuevo({ note: 'junto 6' }))]);
+  const fin = await mov.load();
+  ok('borrar, editar y cargar juntos: los tres quedan', !fin.some((m) => m.id === a.id)
+    && fin.find((m) => m.id === b.id)?.note === 'editado a la vez' && fin.some((m) => m.note === 'junto 6'));
+  const mal = await mov.add(nuevo({ amount: -1 })).then(() => null, (e) => e.message);
+  ok('uno que falla no traba a los que vienen', !!mal && (await mov.add(nuevo({ note: 'después' }))).some((m) => m.note === 'después'));
+  ok('un 31 de febrero no es una fecha', /Fecha/.test(await mov.add(nuevo({ date: '2026-02-31' })).then(() => '', (e) => e.message)));
+  const fila = { id: 'rep-1', type: 'expense', amount: 10, date: '2026-02-01', category: 'comida', note: '' };
+  const rep = await mov.importBackup(JSON.stringify({ moves: [fila, fila] }));
+  ok('un id repetido adentro del archivo entra una vez', rep.importados === 1 && rep.repetidos === 1, JSON.stringify(rep));
+}
+
+console.log('\n9-ter. El respaldo lleva también topes, metas y calculadora');
+{
+  const req = createRequire(import.meta.url);
+  const respaldo = req('../src/respaldo.cjs'); const store = req('../src/store.cjs');
+  const A = (id, monto) => ({ id, fecha: '2026-02-01', monto, nota: '' });
+  const H = (id) => ({ id, titulo: id, filas: [{ id: 'f', concepto: 'x', monto: '1' }] });
+  await store.doc('presupuestos').write({ schema: 1, topes: { comida: 100, salud: 50 } });
+  await store.doc('metas').write({ schema: 1, metas: [{ id: 'm1', nombre: 'Viaje', objetivo: 900, fecha: null, aportes: [A('a1', 10), A('a2', 20)] }] });
+  await store.doc('calculadora').write({ schema: 2, calculadoras: [H('c1')] });
+  const archivo = JSON.parse(JSON.stringify(mov.toBackup(await mov.load(), '1', await respaldo.juntar())));
+  ok('el archivo sigue siendo legible por una versión anterior', archivo.schema === 1 && mov.fromBackup(JSON.stringify(archivo)).moves.length === archivo.count);
+  await store.doc('presupuestos').write({ schema: 1, topes: { comida: 777 } });
+  await store.doc('metas').write({ schema: 1, metas: [{ id: 'm1', nombre: 'Otro nombre', objetivo: 900, fecha: null, aportes: [A('a2', 20), A('a3', 5)] }] });
+  await store.doc('calculadora').write({ schema: 2, calculadoras: [{ id: 'v', titulo: '', filas: [{ id: 'f', concepto: '', monto: '' }] }] });
+  const r = await respaldo.fusionar(archivo.planes);
+  const { presupuestos: p, metas: m, calculadora: c } = await respaldo.juntar();
+  ok('agrega el tope que falta y no pisa el que hay', p.topes.comida === 777 && p.topes.salud === 50 && r.topes === 1, JSON.stringify(p));
+  ok('suma el aporte que falta a la misma meta, sin pisarla', m.metas.length === 1 && m.metas[0].nombre === 'Otro nombre'
+    && m.metas[0].aportes.map((a) => a.id).sort().join() === 'a1,a2,a3', JSON.stringify(m));
+  ok('la hoja entra en el lugar de la que está en blanco', c.calculadoras.length === 1 && c.calculadoras[0].id === 'c1', JSON.stringify(c));
+  const otra = await respaldo.fusionar(archivo.planes);
+  ok('traerlo de nuevo no cambia nada', !otra.topes && !otra.metas && !otra.aportes && !otra.hojas, JSON.stringify(otra));
+  const muchas = await respaldo.fusionar({ calculadora: { calculadoras: [2, 3, 4, 5, 6, 7, 8].map((n) => H(`c${n}`)) } });
+  ok('más de seis hojas: las que no entran se cuentan', muchas.hojas === 5 && muchas.hojasAfuera === 2, JSON.stringify(muchas));
+  ok('un respaldo viejo, sin planes, no toca nada', (await respaldo.fusionar(undefined)) === null);
+}
 
 console.log('\n10. CSV para Excel en es-AR');
 const csv = mov.toCsv([

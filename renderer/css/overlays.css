@@ -239,11 +239,13 @@
   position: absolute;
   right: var(--ox-5);
   bottom: calc(var(--ox-statusbar) + var(--ox-4));
-  display: flex;
-  flex-direction: column-reverse;
-  gap: var(--ox-2);
+  /* De a uno: viven en UNA celda, y el que releva a otro aparece en el mismo
+     lugar mientras el viejo se apaga. */
+  display: grid;
+  align-items: end;
   width: 320px;
 }
+.ox-toasts > .ox-toast { grid-area: 1 / 1; }
 .ox-toast {
   display: flex;
   align-items: flex-start;
@@ -253,16 +255,19 @@
   background: var(--ox-s3);
   backdrop-filter: var(--ox-glass);
   box-shadow: var(--ox-sheet), var(--ox-e4);
-  animation: ox-slide-in-r var(--ox-t-3) var(--ox-ease) both;
+  animation: ox-fade-in var(--ox-t-3) var(--ox-ease) both;
   overflow: hidden;
   position: relative;
 }
-.ox-toast[data-state='closing'] { animation: ox-slide-out-r var(--ox-t-2) var(--ox-ease-in) both; }
+/* El que llega en un relevo espera a que el viejo vaya por la mitad. */
+.ox-toast.is-after { animation: ox-fade-in var(--ox-t-2) var(--ox-ease-soft) 80ms both; }
+.ox-toast[data-state='closing'] { animation: ox-fade-out var(--ox-t-2) var(--ox-ease-in) both; }
+.ox-toast.is-relayed[data-state='closing'] { animation: ox-fade-out 150ms var(--ox-ease-both) both; }
 .ox-toast > .ox-icon { color: var(--ox-text-3); margin-top: 1px; }
 .ox-toast__main { flex: 1 1 auto; min-width: 0; }
 .ox-toast__title { font-size: var(--ox-fs-12); font-weight: var(--ox-w-medium); color: var(--ox-text); }
 .ox-toast__text { font-size: var(--ox-fs-11); color: var(--ox-text-3); margin-top: 2px; line-height: var(--ox-lh); user-select: text; }
-.ox-toast__action { margin-top: 8px; }
+.ox-toast__acciones { display: flex; gap: var(--ox-2); margin-top: var(--ox-2); }
 .ox-toast--error > .ox-icon { color: var(--ox-danger); }
 .ox-toast--error { box-shadow: inset 0 1px 0 var(--ox-edge-lit), inset 0 0 0 1px var(--ox-danger-ring), var(--ox-e4); }
 /* La barra de vida: se consume sola y muestra cuánto le queda. */

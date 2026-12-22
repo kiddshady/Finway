@@ -12,9 +12,9 @@ import Router from '../router.js';
 import { frase, roll, swap } from '../motion.js';
 import { esc, paint, path as recortar, viewEl } from '../ui.js';
 import { exportAll, importBackup, S } from './state.js';
-import { resumenCalculadora } from './calculadora.js';
-import { resumenMetas } from './metas.js';
-import { resumenPresupuestos } from './presupuestos.js';
+import { cargarCalculadora, resumenCalculadora } from './calculadora.js';
+import { cargarMetas, resumenMetas } from './metas.js';
+import { cargarPresupuestos, resumenPresupuestos } from './presupuestos.js';
 import { cambiarPantalla, P } from './pantalla.js';
 import { cifra, entero, mesCorto, panel, tecla } from './term.js';
 import * as Update from '../update.js';
@@ -31,6 +31,7 @@ const ATAJOS = [
   ['T G I', 'TODO · GASTOS · INGRESOS'], ['F', 'FILTRAR EL LIBRO'],
   ['C', 'CATEGORÍAS DEL LIBRO'], ['X', 'EXPORTAR'],
   ['N', 'NUEVA HOJA (CALCULADORA)'], ['ENTER', 'CAMPO SIGUIENTE'],
+  ['I', 'IMPORTAR (AJUSTES)'], ['U', 'ACTUALIZAR (AJUSTES)'],
 ];
 
 const seg = (id, opciones, actual) => `<div class="fw-seg" id="${id}">${opciones.map(([v, l]) =>
@@ -56,9 +57,9 @@ export function viewAjustes() {
             </dl>
             <div class="fw-acts">
               <button class="fw-btn fw-btn--acc" id="aj-importar">${tecla('I')}IMPORTAR RESPALDO</button>
-              <button class="fw-btn" id="aj-exportar"${S.moves.length ? '' : ' disabled'}>${tecla('X')}EXPORTAR TODO</button>
+              <button class="fw-btn" id="aj-exportar"${S.moves.length || pr.topes || mt.metas || ca.filas ? '' : ' disabled'}>${tecla('X')}EXPORTAR TODO</button>
             </div>
-            <p class="fw-blk__nota">Importar acepta respaldos de Finway y de FinWatch, y también el archivo de datos crudo de cualquiera de las dos. Los movimientos que ya estén no se duplican.</p>
+            <p class="fw-blk__nota">El respaldo lleva los movimientos, los topes, las metas y la calculadora. Importar también acepta los de FinWatch, y agrega solo lo que falta: no pisa ni duplica nada.</p>
           </div>` })}
         ${panel({ n: '02', t: 'Sistema', m: 'KIDD SHADY · UMBROVEX SYSTEMS', body: `
           <div class="fw-blk">
@@ -113,8 +114,8 @@ export function viewAjustes() {
     if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')) return;
     const k = e.key.toLowerCase();
     if (k === 'i') { e.preventDefault(); importar(); }
-    else if (k === 'x' && S.moves.length) { e.preventDefault(); exportar(); }
-    else if (k === 'u') { e.preventDefault(); root.querySelector('#aj-update-buscar:not(:disabled)')?.click(); }
+    else if (k === 'x') { e.preventDefault(); if (!root.querySelector('#aj-exportar').disabled) exportar(); }
+    else if (k === 'u') { e.preventDefault(); root.querySelector('#aj-update-instalar, #aj-update-buscar:not(:disabled)')?.click(); }
   };
   document.addEventListener('keydown', teclas);
   Router.onLeave(() => document.removeEventListener('keydown', teclas));
@@ -162,11 +163,14 @@ function pintarUpdate(root, e) {
 async function importar() {
   const r = await importBackup();
   if (!r) return;   // canceló el diálogo, o falló y ya se vio el error
+  const p = r.planes;
+  if (p) await Promise.all([cargarPresupuestos(), cargarMetas(), cargarCalculadora()]);
+  const entroPlan = p && (p.topes || p.metas || p.aportes || p.hojas);
   /* El resumen va en un modal y no en un toast: importar cambia TODO de una, y
      «entraron 118 de 119» es una frase que alguien puede querer leer dos veces. */
   const linea = (k, v, cls = '') => `<dt>${k}</dt><dd class="${cls}">${v}</dd>`;
   await Modal.show({
-    title: r.importados ? 'Movimientos importados' : 'No entró nada nuevo',
+    title: r.importados || entroPlan ? 'Respaldo importado' : 'No entró nada nuevo',
     sub: r.origen ? `Desde ${esc(r.origen)} · ${esc(r.archivo)}` : esc(r.archivo),
     body: `<dl class="fw-kv">
       ${linea('LEÍDOS DEL ARCHIVO', r.leidos)}
@@ -174,6 +178,11 @@ async function importar() {
       ${r.repetidos ? linea('YA ESTABAN', r.repetidos) : ''}
       ${r.rechazados ? linea('DESCARTADOS POR INVÁLIDOS', r.rechazados, 'fw-out') : ''}
       ${linea('TOTAL EN LA APP', r.total)}
+      ${p?.topes ? linea('TOPES', p.topes) : ''}
+      ${p?.metas ? linea('METAS', p.metas) : ''}
+      ${p?.aportes ? linea('APORTES', p.aportes) : ''}
+      ${p?.hojas ? linea('HOJAS DE CÁLCULO', p.hojas) : ''}
+      ${p?.hojasAfuera ? linea('HOJAS QUE NO ENTRARON (HASTA 6)', p.hojasAfuera, 'fw-out') : ''}
     </dl>`,
     actions: [{ label: 'Listo', value: true, variant: 'primary', autofocus: true }],
   });
